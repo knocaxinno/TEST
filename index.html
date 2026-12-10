@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>일일 유가 모니터링</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css?v=__BUILD__">
+  <script>
+    // 저장해 둔 테마를 그리기 전에 적용 (깜빡임 방지)
+    try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c3.6 4.6 6.5 8.4 6.5 12A6.5 6.5 0 0 1 5.5 14.5C5.5 10.9 8.4 7.1 12 2.5z"/></svg>
+        <div>
+          <h1>일일 유가 모니터링</h1>
+          <p class="sub">국제 원유가격 · 국내 석유제품 판매가격</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <div class="asof"><span class="muted">기준일</span> <strong id="asof">—</strong></div>
+        <div class="muted small" id="updated">데이터 불러오는 중…</div>
+        <button type="button" class="btn-ghost" id="themeBtn">테마</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="notice" id="sampleNotice" hidden role="note">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5"/><path d="M10 9v5M10 6.2v.1"/></svg>
+      <span><strong>샘플 데이터</strong> — 화면 확인용으로 만든 값이며 실제 가격이 아닙니다. API 키를 등록하면 실제 값으로 바뀝니다.</span>
+    </div>
+    <div class="notice error" id="loadError" hidden role="alert"></div>
+
+    <!-- 필터: 아래 모든 카드에 적용 -->
+    <div class="filters" role="toolbar" aria-label="조회 조건">
+      <span class="filter-label" id="rangeLabel">기간</span>
+      <div class="seg" role="radiogroup" aria-labelledby="rangeLabel" id="rangeSeg">
+        <button type="button" role="radio" data-days="7">1주</button>
+        <button type="button" role="radio" data-days="30">1개월</button>
+        <button type="button" role="radio" data-days="90" aria-checked="true">3개월</button>
+        <button type="button" role="radio" data-days="365">1년</button>
+      </div>
+      <span class="muted small" id="rangeText"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="csvBtn">CSV 내려받기</button>
+    </div>
+
+    <section aria-labelledby="h-today">
+      <h2 class="section-title" id="h-today">오늘의 유가</h2>
+      <div class="tile-group">
+        <div class="tile-group-label">국제 원유 <span class="muted">USD/배럴 · 현물</span></div>
+        <div class="tiles" id="tilesCrude"></div>
+      </div>
+      <div class="tile-group">
+        <div class="tile-group-label">국내 주유소 평균 판매가 <span class="muted">원/리터</span></div>
+        <div class="tiles" id="tilesDomestic"></div>
+      </div>
+    </section>
+
+    <section class="grid-2" aria-label="추이 차트">
+      <article class="card" id="cardCrude">
+        <header class="card-head">
+          <div>
+            <h3>국제 원유가격 추이</h3>
+            <p class="card-sub">현물가격, USD/배럴 · 주말·휴장일은 값 없음</p>
+          </div>
+          <div class="card-tools"><span class="tag-sample" hidden>샘플</span><button type="button" class="btn-ghost small" data-toggle-table>표로 보기</button></div>
+        </header>
+        <div class="chart-host" id="chartCrude"></div>
+        <div class="table-host" hidden></div>
+      </article>
+
+      <article class="card" id="cardDomestic">
+        <header class="card-head">
+          <div>
+            <h3>국내 주유소 평균 판매가격 추이</h3>
+            <p class="card-sub">전국 일일 평균, 원/리터</p>
+          </div>
+          <div class="card-tools"><span class="tag-sample" hidden>샘플</span><button type="button" class="btn-ghost small" data-toggle-table>표로 보기</button></div>
+        </header>
+        <div class="chart-host" id="chartDomestic"></div>
+        <div class="table-host" hidden></div>
+      </article>
+    </section>
+
+    <section class="grid-2" aria-label="지역별·기간 요약">
+      <article class="card" id="cardRegion">
+        <header class="card-head">
+          <div>
+            <h3>시도별 보통휘발유 평균가격</h3>
+            <p class="card-sub" id="regionSub">원/리터 · 세로선은 전국 평균</p>
+          </div>
+          <div class="card-tools"><span class="tag-sample" hidden>샘플</span><button type="button" class="btn-ghost small" data-toggle-table>표로 보기</button></div>
+        </header>
+        <div class="chart-host" id="chartRegion"></div>
+        <div class="table-host" hidden></div>
+      </article>
+
+      <article class="card" id="cardSummary">
+        <header class="card-head">
+          <div>
+            <h3>기간 요약</h3>
+            <p class="card-sub" id="summarySub">선택한 기간의 평균·최고·최저</p>
+          </div>
+          <div class="card-tools"><span class="tag-sample" hidden>샘플</span></div>
+        </header>
+        <div class="table-scroll" id="summaryTable"></div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <h2 class="section-title">데이터 출처</h2>
+    <ul id="sources" class="sources"></ul>
+    <p class="muted small" id="statusLine"></p>
+    <p class="muted small">이 페이지는 테스트용 초안입니다. 가격 정보는 참고용이며, 원 출처의 공식 발표와 다를 수 있습니다. · build __BUILD__</p>
+  </footer>
+
+  <script type="module" src="assets/main.js?v=__BUILD__"></script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+name: 유가 수집·배포
+
+# 매일 10:00(한국시간)에 유가를 수집해 data 브랜치에 저장하고 사이트를 다시 배포합니다. (초안)
+# - API 키(저장소 Settings > Secrets and variables > Actions):
+#     OPINET_API_KEY : 오피넷 유가정보 API 인증키 (국내 판매가·시도별)
+#     EIA_API_KEY    : 미국 EIA Open Data API 키 (브렌트·WTI)
+#   키가 없으면 그 출처는 건너뛰고, 데이터가 하나도 없으면 샘플 데이터로 채웁니다.
+# - 수동 실행: Actions 탭 > 유가 수집·배포 > Run workflow
+# - main에 사이트 코드를 올리면: 수집 없이 사이트만 다시 배포합니다.
+# - 데이터는 data 브랜치에 '커밋 하나'만 남기는 방식(강제 푸시)으로 저장해 저장소 용량이 커지지 않습니다.
+run-name: ${{ github.event_name == 'schedule' && '유가 수집 (자동)' || github.event_name == 'push' && '사이트 배포 (코드 변경)' || inputs.deploy_only && '사이트 배포 (수동)' || '유가 수집 (수동)' }}
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # UTC 01:00 = 한국시간 10:00. GitHub 사정으로 수 분~수십 분 늦게 시작될 수 있습니다.
+  workflow_dispatch:
+    inputs:
+      deploy_only:
+        description: "수집하지 않고 사이트만 다시 배포"
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "index.html"
+      - "assets/**"
+      - "sample/**"
+      - "collector/**"
+      - "config/**"
+      - ".github/workflows/update.yml"
+
+permissions:
+  contents: write   # data 브랜치 저장
+  pages: write      # 사이트 배포
+  id-token: write
+
+concurrency:
+  group: collect-and-deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DEPLOY_ONLY: ${{ github.event_name == 'push' || inputs.deploy_only == true }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 이전 데이터 가져오기 (data 브랜치)
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C data
+            echo "이전 데이터를 가져왔습니다."
+          else
+            echo "data 브랜치가 아직 없습니다 (첫 수집)."
+          fi
+
+      - uses: actions/setup-python@v5
+        if: env.DEPLOY_ONLY != 'true'
+        with:
+          python-version: "3.12"
+
+      - name: 유가 수집
+        if: env.DEPLOY_ONLY != 'true'
+        env:
+          DATA_DIR: data
+          OPINET_API_KEY: ${{ secrets.OPINET_API_KEY }}
+          EIA_API_KEY: ${{ secrets.EIA_API_KEY }}
+        run: python -m collector.fetch_prices
+
+      - name: 데이터 저장 (data 브랜치)
+        if: env.DEPLOY_ONLY != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd data
+          cat > README.md <<'EOF'
+          # 수집 데이터 (자동 생성)
+          이 브랜치는 '유가 수집·배포' 워크플로가 매번 통째로 덮어씁니다. 직접 고치지 마세요.
+          - prices.json : 일별 유가 + 시도별 가격 + 수집 상태
+          EOF
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "유가 데이터 $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M') KST (실행 #${GITHUB_RUN_NUMBER})"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" push -q -f "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/data
+          rm -rf .git README.md
+          echo "data 브랜치 저장 완료"
+
+      - name: 사이트 파일 만들기
+        run: |
+          mkdir -p _site
+          cp index.html _site/
+          cp -r assets sample _site/
+          if [ -f data/prices.json ]; then mkdir -p _site/data && cp data/prices.json _site/data/; fi
+          BUILD="${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}"
+          sed -i "s/__BUILD__/${BUILD}/g" _site/*.html _site/assets/*.js
+          touch _site/.nojekyll
+          du -sh _site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
